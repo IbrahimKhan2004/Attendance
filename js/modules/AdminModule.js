@@ -8,7 +8,10 @@ export class AdminModule {
     this.users = [];
     this.allAttendance = [];
     this.ttDay = 1; // which day is currently open in the Timetable editor
-    this.openSections = new Set(['sec_semesterControl']); // which accordion sections stay expanded across re-renders
+    this.openSections = new Set(['sec_semesterControl', 'sec_collegeInfo', 'sec_offDays', 'sec_holidays', 'sec_subjects', 'sec_periods', 'sec_timetable', 'sec_syllabus', 'sec_addStudent']); // which accordion sections stay expanded across re-renders (all open by default, chevrons still collapse)
+    this.tab = 'overview'; // which admin tab is showing
+    this._sylOpen = new Set(); // which syllabus subject cards are expanded
+    try { this.tab = sessionStorage.getItem('adminTab') || 'overview'; } catch (e) {}
   }
 
   toggleSection(id) {
@@ -31,6 +34,9 @@ export class AdminModule {
     await this.fetchData();
     this.render();
     this.renderSemesterControl();
+    this._syncUI();
+    if (this._base === undefined) this._base = JSON.stringify(window.globalConfig); // baseline for the unsaved-changes bar
+    this._updateSaveBar();
   }
 
   async fetchData() {
@@ -65,164 +71,172 @@ export class AdminModule {
     const periods = gc.periods;
     const syllabus = gc.syllabus;
 
-    let holidaysHtml = holidays.map((h, i) => `
-      <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:0.5rem; padding: 0.5rem; border-bottom: 1px solid var(--border);">
-          <div style="flex:1; min-width:0; display:flex; flex-wrap:wrap; gap:0.4rem;">
-            <input type="text" id="holidayName_${i}" value="${h.name}" style="background:var(--bg); color:white; border:1px solid var(--border); border-radius:4px; padding:4px; flex:1; min-width:100px;">
-            <input type="date" id="holidayDate_${i}" value="${h.date}" style="background:var(--bg); color:white; border:1px solid var(--border); border-radius:4px; padding:4px; color-scheme: dark; min-width:0;">
+    const esc = v => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+    const card = 'background:var(--surface); border-radius:14px; padding:14px; margin-bottom:12px;';
+    const h4 = 'margin:0 0 10px; font-size:0.9rem;';
+    const inp = 'background:var(--card); color:white; border:none; border-radius:10px; padding:10px 12px; font-size:0.85rem; box-sizing:border-box; min-width:0;';
+    const btnP = 'background:var(--accent); color:white; border:none; border-radius:10px; padding:9px 14px; font-weight:700; font-size:0.8rem; cursor:pointer;';
+    const btnO = 'background:transparent; color:var(--accent); border:1px solid var(--accent); border-radius:10px; padding:9px 14px; font-weight:700; font-size:0.8rem; cursor:pointer;';
+    const btnG = 'background:var(--card); color:white; border:none; border-radius:10px; padding:9px 14px; font-weight:600; font-size:0.8rem; cursor:pointer;';
+    const btnD = 'background:rgba(255,69,58,0.15); color:var(--red); border:none; border-radius:10px; padding:9px 14px; font-weight:700; font-size:0.8rem; cursor:pointer;';
+    const ico = 'background:none; border:none; color:var(--muted); font-size:1rem; padding:4px 6px; cursor:pointer;';
+    const muted = 'font-size:0.75rem; color:var(--muted);';
+    const WD = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
+
+    let lastMonth = '';
+    const holidaysHtml = holidays.map((h, i) => {
+      const month = (h.date || '').slice(0, 7);
+      const mDate = new Date(month + '-01T00:00:00');
+      const head = month && month !== lastMonth && !isNaN(mDate) ? `<div class="hol-head" style="font-size:0.7rem; font-weight:700; letter-spacing:0.06em; color:var(--muted); margin:0.9rem 0 0.2rem;">${mDate.toLocaleString('en', { month: 'long', year: 'numeric' }).toUpperCase()}</div>` : '';
+      lastMonth = month;
+      const d = new Date((h.date || '') + 'T00:00:00');
+      const ok = !isNaN(d);
+      return head + `
+        <div class="hol-row" data-hi="${i}" style="display:flex; align-items:center; gap:10px; padding:8px 0; border-bottom:1px solid var(--border);">
+          <label style="position:relative; width:46px; flex:none; text-align:center; background:var(--card); border-radius:9px; padding:4px 0; cursor:pointer;">
+            <span id="holidayChipWd_${i}" style="display:block; font-size:0.6rem; color:var(--muted);">${ok ? WD[d.getDay()] : '—'}</span>
+            <b id="holidayChipDay_${i}" style="display:block; font-size:1rem;">${ok ? String(d.getDate()).padStart(2, '0') : '--'}</b>
+            <input type="date" id="holidayDate_${i}" value="${esc(h.date)}" onchange="window.adminModule.refreshHolidayChip(${i})" style="position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; color-scheme:dark;">
+          </label>
+          <input type="text" id="holidayName_${i}" value="${esc(h.name)}" style="flex:1; min-width:0; background:transparent; border:none; color:white; font-size:0.9rem; padding:6px 0;">
+          <div style="display:flex; flex:none;">
+            ${i > 0 ? `<button onclick="window.adminModule.swapHoliday(${i}, -1)" style="${ico}">↑</button>` : ''}
+            ${i < holidays.length - 1 ? `<button onclick="window.adminModule.swapHoliday(${i}, 1)" style="${ico}">↓</button>` : ''}
+            <button onclick="window.adminModule.deleteHoliday(${i})" style="${ico}">🗑</button>
           </div>
-          <div style="display:flex; gap:0.5rem;">
-            ${i > 0 ? `<button onclick="window.adminModule.swapHoliday(${i}, -1)" style="background:var(--surface); color:white; border:1px solid var(--border); padding:4px 8px; border-radius:4px;">↑</button>` : ''}
-            ${i < holidays.length - 1 ? `<button onclick="window.adminModule.swapHoliday(${i}, 1)" style="background:var(--surface); color:white; border:1px solid var(--border); padding:4px 8px; border-radius:4px;">↓</button>` : ''}
-            <button onclick="window.adminModule.deleteHoliday(${i})" style="background:var(--accent2); color:white; border:none; padding:4px 8px; border-radius:4px;">Del</button>
+        </div>`;
+    }).join('');
+
+    const subjectsHtml = subjects.map((sub, i) => `
+      <span style="display:inline-flex; align-items:center; gap:6px; background:var(--card); padding:6px 11px; border-radius:16px; font-size:0.85rem; margin:0 6px 8px 0;">${esc(sub)}
+        <button onclick="window.adminModule.deleteSubject(${i})" style="background:none; border:none; color:var(--muted); cursor:pointer; padding:0; font-size:0.75rem;">✕</button>
+      </span>`).join('');
+
+    const periodsHtml = periods.map((pd, i) => `
+      <div style="display:flex; gap:6px; align-items:center; padding:7px 0; border-bottom:1px solid var(--border);">
+        <input type="text" id="pdLabel_${i}" value="${esc(pd.label ?? (i + 1))}" placeholder="#" style="${inp} width:40px; padding:8px 4px; text-align:center; font-weight:700;">
+        <input type="time" id="pdStart_${i}" value="${esc(pd.start || '')}" style="${inp} flex:1; color-scheme:dark;">
+        <span style="color:var(--muted);">–</span>
+        <input type="time" id="pdEnd_${i}" value="${esc(pd.end || '')}" style="${inp} flex:1; color-scheme:dark;">
+        <button onclick="window.adminModule.deletePeriod(${i})" style="${ico}">🗑</button>
+      </div>`).join('');
+
+    const dayPills = DAY_NAMES.map((dn, i) => offDays.includes(i)
+      ? `<div style="flex:1; text-align:center; padding:8px 0; border-radius:9px; background:var(--card); color:var(--muted); font-size:0.75rem; font-weight:600; opacity:0.35;">${dn}</div>`
+      : `<button onclick="window.adminModule.selectTTDay(${i})" style="flex:1; border:none; padding:8px 0; border-radius:9px; font-size:0.75rem; font-weight:600; cursor:pointer; background:${i === this.ttDay ? 'var(--accent)' : 'var(--card)'}; color:${i === this.ttDay ? 'white' : 'var(--muted)'};">${dn}</button>`).join('');
+
+    const syllabusHtml = syllabus.length === 0
+      ? `<div style="${card} text-align:center; color:var(--muted); padding:30px 14px; font-size:0.85rem;">No syllabus yet.<br>Add a subject or import from JSON.</div>`
+      : syllabus.map((sy, si) => `
+        <details data-si="${si}" ${this._sylOpen.has(si) ? 'open' : ''} ontoggle="window.adminModule.sylToggle(${si}, this.open)" style="${card}">
+          <summary style="cursor:pointer; list-style:none; display:flex; justify-content:space-between; align-items:center;">
+            <b style="font-size:0.9rem;">${esc(sy.subject) || 'New subject'}</b>
+            <span style="${muted}">${(sy.units || []).length} units ▾</span>
+          </summary>
+          <div style="margin-top:12px;">
+            <div style="display:flex; gap:8px; margin-bottom:8px;">
+              <input type="text" id="sylSubject_${si}" value="${esc(sy.subject)}" placeholder="Subject" style="${inp} flex:1;">
+              <button onclick="window.adminModule.deleteSyllabusSubject(${si})" style="${btnD}">Delete</button>
+            </div>
+            ${(sy.units || []).map((u, ui) => `
+              <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center; padding:6px 0; border-top:1px solid var(--border);">
+                <input type="text" id="sylUnitTitle_${si}_${ui}" value="${esc(u.title)}" placeholder="Unit title" style="${inp} flex:1; min-width:110px;">
+                <input type="text" id="sylUnitDesc_${si}_${ui}" value="${esc(u.desc)}" placeholder="Description" style="${inp} flex:2; min-width:140px;">
+                <button onclick="window.adminModule.deleteSyllabusUnit(${si},${ui})" style="${ico}">✕</button>
+              </div>`).join('')}
+            <button onclick="window.adminModule.addSyllabusUnit(${si})" style="${btnG} width:100%; margin-top:8px;">+ Add Unit</button>
           </div>
-      </div>
-    `).join('');
+        </details>`).join('');
+
+    const studentsHtml = this.users.map(u => {
+      const ua = (this.allAttendance || []).find(a => a.user && a.user.username === u.username);
+      const total = ua ? ua.attendance.reduce((sum, d) => sum + d.records.length, 0) : 0;
+      const present = ua ? ua.attendance.reduce((sum, d) => sum + d.records.filter(r => r.status === 'present').length, 0) : 0;
+      const pct = total === 0 ? 0 : Math.round((present / total) * 100);
+      const col = total === 0 ? 'var(--muted)' : pct >= 75 ? 'var(--green)' : pct >= 65 ? 'var(--yellow)' : 'var(--red)';
+      const label = total === 0 ? 'No data' : pct >= 75 ? 'Safe' : pct >= 65 ? 'Below 75%' : 'Low';
+      return `
+        <div style="${card}">
+          <div style="display:flex; align-items:center; gap:10px;">
+            <span style="width:36px; height:36px; border-radius:50%; background:var(--card); display:inline-flex; align-items:center; justify-content:center; font-weight:700; flex:none;">${esc((u.username || '?')[0]).toUpperCase()}</span>
+            <div style="flex:1; min-width:0;">
+              <div style="font-weight:600;">${esc(u.username)}</div>
+              <div style="display:flex; align-items:center; gap:8px; margin-top:4px;">
+                <span style="height:6px; width:90px; background:var(--card); border-radius:4px; overflow:hidden; display:inline-block;"><i style="display:block; height:100%; width:${pct}%; background:${col};"></i></span>
+                <span style="${muted}">${total === 0 ? 'no classes yet' : `${pct}% · ${present}/${total}`}</span>
+              </div>
+            </div>
+            <span style="font-size:0.7rem; padding:3px 9px; border-radius:20px; font-weight:600; color:${col}; background:var(--card);">${label}</span>
+          </div>
+          <div style="display:flex; gap:8px; margin-top:10px;">
+            <button onclick="window.adminModule.editStudent('${u._id}', 'username')" style="${btnG} flex:1;">Rename</button>
+            <button onclick="window.adminModule.editStudent('${u._id}', 'password')" style="${btnG} flex:1;">Password</button>
+            <button onclick="window.adminModule.deleteStudent('${u._id}')" style="${btnD} flex:1;">Delete</button>
+          </div>
+        </div>`;
+    }).join('');
 
     this.container.innerHTML = `
-      <h2 style="margin-top: 1rem;">Admin Dashboard</h2>
+      <style>#adminContainer input[type=time] { font-family: inherit; font-size: 0.8rem; } #adminContainer input[type=time]::-webkit-calendar-picker-indicator { display: none; }</style>
+      <h2 style="margin: 1rem 0 0.75rem;">Admin</h2>
 
-      <div style="margin-top: 1rem;">
-        <h3 style="margin-bottom: 1rem;">Configuration</h3>
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:12px;">
+        <div style="background:var(--surface); border-radius:14px; padding:12px 14px;"><b style="display:block; font-size:1.4rem;">${this.users.length}</b><span style="${muted}">Students</span></div>
+        <div style="background:var(--surface); border-radius:14px; padding:12px 14px;"><b style="display:block; font-size:1.4rem;">${holidays.length}</b><span style="${muted}">Holidays</span></div>
+      </div>
 
-        <div id="semesterControlWrap" style="margin-bottom: 1rem; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); overflow:hidden;">
-          <div onclick="window.adminModule.toggleSection('sec_semesterControl')" style="display:flex; align-items:center; justify-content:space-between; padding:1rem; cursor:pointer;">
-            <h4 style="margin:0; line-height:1.4;">Semester Control</h4>
-            <span id="sec_semesterControl_chevron" style="transition:transform 0.2s; display:inline-block; font-size:1.1rem; color:var(--muted); transform:${this.sectionState('sec_semesterControl').rotate};">▾</span>
+      <div style="display:flex; background:var(--surface); border-radius:10px; padding:3px; margin-bottom:1rem;">
+        ${['overview', 'schedule', 'holidays', 'syllabus', 'students'].map(t => `<button id="admTab_${t}" onclick="window.adminModule.showTab('${t}')" style="${this._tabStyle(t)}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}
+      </div>
+
+      <div id="admPane_overview" style="${this._paneStyle('overview')}">
+        <div style="${card}"><div id="semesterStatusArea">${this._semHtml || '<span style="' + muted + '">Loading semester status...</span>'}</div></div>
+
+        <div style="${card}">
+          <h4 style="${h4}">College &amp; Section</h4>
+          <input type="text" id="confCollege" value="${esc(gc.collegeName)}" placeholder="College Name" style="${inp} width:100%; margin-bottom:8px;">
+          <div style="display:flex; gap:8px; margin-bottom:8px;">
+            <input type="text" id="confLocation" value="${esc(gc.location)}" placeholder="Location" style="${inp} flex:1;">
+            <input type="text" id="confYear" value="${esc(gc.year)}" placeholder="Year" style="${inp} flex:1;">
           </div>
-          <div id="sec_semesterControl" style="padding:0 1rem 1rem; display:${this.sectionState('sec_semesterControl').display};">
-            <div id="semesterStatusArea" style="margin-top: 0.5rem;">Loading semester status...</div>
+          <input type="text" id="confSection" value="${esc(gc.sectionName)}" placeholder="Section" style="${inp} width:100%;">
+        </div>
+
+        <div style="${card}">
+          <h4 style="${h4}">Off Days <span style="${muted} font-weight:400;">· tap to mark a day as OFF</span></h4>
+          <div style="display:flex; gap:6px;">
+            ${DAY_NAMES.map((dn, i) => `
+              <label style="flex:1; text-align:center; padding:9px 0; border-radius:9px; font-size:0.75rem; font-weight:600; cursor:pointer; background:${offDays.includes(i) ? 'var(--accent)' : 'var(--card)'}; color:${offDays.includes(i) ? 'white' : 'var(--muted)'};">
+                <input type="checkbox" id="offDay_${i}" value="${i}" ${offDays.includes(i) ? 'checked' : ''} onchange="window.adminModule.toggleOffDay(${i}, this.checked)" style="display:none;">${dn}
+              </label>`).join('')}
+          </div>
+        </div>
+      </div>
+
+      <div id="admPane_schedule" style="${this._paneStyle('schedule')}">
+        <div style="${card}">
+          <h4 style="${h4}">Subjects <span style="${muted} font-weight:400;">· ${subjects.length}</span></h4>
+          <div id="subjectsChips">${subjectsHtml}</div>
+          <div style="display:flex; gap:8px;">
+            <input type="text" id="newSubjectInput" placeholder="e.g. DBMS" style="${inp} flex:1;">
+            <button onclick="window.adminModule.addSubject()" style="${btnP}">+ Add</button>
           </div>
         </div>
 
-        <div style="margin-bottom: 1rem; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); overflow:hidden;">
-          <div onclick="window.adminModule.toggleSection('sec_collegeInfo')" style="display:flex; align-items:center; justify-content:space-between; padding:1rem; cursor:pointer;">
-            <h4 style="margin:0; line-height:1.4;">College & Section Info</h4>
-            <span id="sec_collegeInfo_chevron" style="transition:transform 0.2s; display:inline-block; font-size:1.1rem; color:var(--muted); transform:${this.sectionState('sec_collegeInfo').rotate};">▾</span>
-          </div>
-          <div id="sec_collegeInfo" style="padding:0 1rem 1rem; display:${this.sectionState('sec_collegeInfo').display};">
-            <div style="display:flex; gap:0.5rem; flex-wrap:wrap; margin-bottom: 0.5rem;">
-              <input type="text" id="confCollege" value="${gc.collegeName || ''}" placeholder="College Name" style="flex:1; padding: 8px; border-radius: 4px; border: 1px solid var(--border); background: var(--bg); color: white;">
-              <input type="text" id="confLocation" value="${gc.location || ''}" placeholder="Location" style="flex:1; padding: 8px; border-radius: 4px; border: 1px solid var(--border); background: var(--bg); color: white;">
-            </div>
-            <div style="display:flex; gap:0.5rem; flex-wrap:wrap; margin-bottom: 0.5rem;">
-              <input type="text" id="confSection" value="${gc.sectionName || ''}" placeholder="Section" style="flex:1; padding: 8px; border-radius: 4px; border: 1px solid var(--border); background: var(--bg); color: white;">
-              <input type="text" id="confYear" value="${gc.year || ''}" placeholder="Year" style="flex:1; padding: 8px; border-radius: 4px; border: 1px solid var(--border); background: var(--bg); color: white;">
-            </div>
-          </div>
+        <div style="${card}">
+          <h4 style="${h4}">Periods <span style="${muted} font-weight:400;">· same every day</span></h4>
+          <div id="periodsList">${periodsHtml}</div>
+          <button onclick="window.adminModule.addPeriod()" style="${btnG} width:100%; margin-top:10px;">+ Add Period</button>
         </div>
 
-        <div style="margin-bottom: 1rem; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); overflow:hidden;">
-          <div onclick="window.adminModule.toggleSection('sec_offDays')" style="display:flex; align-items:center; justify-content:space-between; padding:1rem; cursor:pointer;">
-            <h4 style="margin:0; line-height:1.4;">Off Days (Check to set as OFF)</h4>
-            <span id="sec_offDays_chevron" style="transition:transform 0.2s; display:inline-block; font-size:1.1rem; color:var(--muted); transform:${this.sectionState('sec_offDays').rotate};">▾</span>
+        <div style="${card}">
+          <h4 style="${h4}">Timetable</h4>
+          <div style="display:flex; gap:6px; margin-bottom:10px;">${dayPills}</div>
+          <div id="ttDayEditor">
+            ${offDays.includes(this.ttDay) ? `<p style="color:var(--muted); font-size:0.85rem;">This day is OFF.</p>` : this.renderTTDayEditor(gc)}
           </div>
-          <div id="sec_offDays" style="padding:0 1rem 1rem; display:${this.sectionState('sec_offDays').display};">
-            <div style="display:flex; gap:1rem; flex-wrap:wrap; margin-top: 0.5rem;">
-              ${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d, i) => `
-                <label style="display:flex; align-items:center; gap:0.25rem;">
-                  <input type="checkbox" id="offDay_${i}" value="${i}" ${offDays.includes(i) ? 'checked' : ''} onchange="window.adminModule.toggleOffDay(${i}, this.checked)">
-                  ${d}
-                </label>
-              `).join('')}
-            </div>
-          </div>
+          <button onclick="window.adminModule.openImportModal()" style="${btnO} width:100%; margin-top:10px;">⇪ Import Timetable JSON</button>
         </div>
-
-        <div style="margin-bottom: 1rem; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); overflow:hidden;">
-          <div onclick="window.adminModule.toggleSection('sec_holidays')" style="display:flex; align-items:center; justify-content:space-between; padding:1rem; cursor:pointer;">
-            <h4 style="margin:0; line-height:1.4;">Holidays</h4>
-            <span id="sec_holidays_chevron" style="transition:transform 0.2s; display:inline-block; font-size:1.1rem; color:var(--muted); transform:${this.sectionState('sec_holidays').rotate};">▾</span>
-          </div>
-          <div id="sec_holidays" style="padding:0 1rem 1rem; display:${this.sectionState('sec_holidays').display};">
-            <div style="display:flex; gap:0.5rem; margin-bottom: 0.5rem;">
-              <button onclick="window.adminModule.addHoliday()" style="background:var(--surface); border:1px solid var(--border); color:white; padding:4px 8px; border-radius:4px;">+ Add Holiday</button>
-              <button onclick="window.adminModule.openHolidayImportModal()" style="background:var(--bg); border:1px solid var(--accent); color:var(--accent); padding:4px 8px; border-radius:4px; font-weight:600;">⇪ Import from JSON</button>
-            </div>
-            <div id="holidaysList" style="margin-top:0.5rem;">
-              ${holidaysHtml}
-            </div>
-          </div>
-        </div>
-
-        <div id="holidayImportModal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.6); z-index:1000; align-items:center; justify-content:center; padding:1rem;">
-          <div style="background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:1.25rem; max-width:640px; width:100%; max-height:85vh; overflow-y:auto;">
-            <h3 style="margin-top:0;">Import Holidays JSON</h3>
-            <p style="font-size:0.8rem; color:var(--muted);">Paste a JSON holiday list in the format below. Ranges (e.g. a 3-day festival) are expanded into one entry per date automatically. This <b>adds to</b> the current holiday list (a date already present is overwritten by the import). Use "Copy AI Prompt" to get a prompt for generating this from your college's official holiday circular/PDF/image.</p>
-            <div style="display:flex; gap:0.5rem; margin:0.75rem 0;">
-              <button onclick="window.adminModule.copyHolidayImportPrompt()" style="flex:1; background:var(--bg); border:1px solid var(--border); color:white; padding:8px; border-radius:6px; font-weight:600;">📋 Copy AI Prompt</button>
-              <button onclick="window.adminModule.showHolidayImportExample()" style="flex:1; background:var(--bg); border:1px solid var(--border); color:white; padding:8px; border-radius:6px; font-weight:600;">Load Example</button>
-            </div>
-            <textarea id="holidayImportInput" placeholder='Paste JSON here...' style="width:100%; min-height:220px; background:var(--bg); color:white; border:1px solid var(--border); border-radius:6px; padding:8px; font-family:var(--font-mono,monospace); font-size:0.8rem;"></textarea>
-            <div id="holidayImportError" style="color:var(--accent2); font-size:0.8rem; margin-top:0.5rem;"></div>
-            <div style="display:flex; gap:0.5rem; margin-top:0.75rem;">
-              <button onclick="window.adminModule.closeHolidayImportModal()" style="flex:1; background:var(--bg); border:1px solid var(--border); color:white; padding:8px; border-radius:6px;">Cancel</button>
-              <button onclick="window.adminModule.applyHolidayImportJson()" style="flex:1; background:var(--accent); border:none; color:white; padding:8px; border-radius:6px; font-weight:700;">Apply</button>
-            </div>
-          </div>
-        </div>
-
-        <div style="margin-bottom: 1rem; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); overflow:hidden;">
-          <div onclick="window.adminModule.toggleSection('sec_subjects')" style="display:flex; align-items:center; justify-content:space-between; padding:1rem; cursor:pointer;">
-            <h4 style="margin:0; line-height:1.4;">Subjects</h4>
-            <span id="sec_subjects_chevron" style="transition:transform 0.2s; display:inline-block; font-size:1.1rem; color:var(--muted); transform:${this.sectionState('sec_subjects').rotate};">▾</span>
-          </div>
-          <div id="sec_subjects" style="padding:0 1rem 1rem; display:${this.sectionState('sec_subjects').display};">
-            <div id="subjectsChips" style="display:flex; gap:0.5rem; flex-wrap:wrap; margin: 0.5rem 0;">
-              ${subjects.map((s, i) => `
-                <span style="display:flex; align-items:center; gap:6px; background:var(--bg); border:1px solid var(--border); padding:4px 8px; border-radius:16px; font-size:0.85rem;">
-                  ${s}
-                  <button onclick="window.adminModule.deleteSubject(${i})" style="background:none; border:none; color:var(--accent2); cursor:pointer; font-weight:700; padding:0;">✕</button>
-                </span>
-              `).join('')}
-            </div>
-            <div style="display:flex; gap:0.5rem;">
-              <input type="text" id="newSubjectInput" placeholder="e.g. DBMS" style="flex:1; padding:8px; border-radius:4px; border:1px solid var(--border); background:var(--bg); color:white;">
-              <button onclick="window.adminModule.addSubject()" style="background:var(--accent); color:white; border:none; padding:8px 12px; border-radius:8px; font-weight:600;">+ Add</button>
-            </div>
-          </div>
-        </div>
-
-        <div style="margin-bottom: 1rem; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); overflow:hidden;">
-          <div onclick="window.adminModule.toggleSection('sec_periods')" style="display:flex; align-items:center; justify-content:space-between; padding:1rem; cursor:pointer;">
-            <h4 style="margin:0; line-height:1.4;">Periods (time slots, same every day)</h4>
-            <span id="sec_periods_chevron" style="transition:transform 0.2s; display:inline-block; font-size:1.1rem; color:var(--muted); transform:${this.sectionState('sec_periods').rotate};">▾</span>
-          </div>
-          <div id="sec_periods" style="padding:0 1rem 1rem; display:${this.sectionState('sec_periods').display};">
-            <div id="periodsList" style="margin-top:0.5rem;">
-              ${periods.map((p, i) => `
-                <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap; margin-bottom:0.5rem;">
-                  <input type="text" id="pdLabel_${i}" value="${p.label ?? (i+1)}" placeholder="#" style="width:40px; padding:6px; border-radius:4px; border:1px solid var(--border); background:var(--bg); color:white; text-align:center;">
-                  <input type="time" id="pdStart_${i}" value="${p.start || ''}" style="flex:1; min-width:100px; padding:6px; border-radius:4px; border:1px solid var(--border); background:var(--bg); color:white; color-scheme: dark;">
-                  <span style="color:var(--muted);">to</span>
-                  <input type="time" id="pdEnd_${i}" value="${p.end || ''}" style="flex:1; min-width:100px; padding:6px; border-radius:4px; border:1px solid var(--border); background:var(--bg); color:white; color-scheme: dark;">
-                  <button onclick="window.adminModule.deletePeriod(${i})" style="background:var(--accent2); color:white; border:none; padding:6px 10px; border-radius:4px;">Del</button>
-                </div>
-              `).join('')}
-            </div>
-            <button onclick="window.adminModule.addPeriod()" style="background:var(--surface); border:1px solid var(--border); color:white; padding:6px 10px; border-radius:4px;">+ Add Period</button>
-          </div>
-        </div>
-
-        <div style="margin-bottom: 1rem; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); overflow:hidden;">
-          <div onclick="window.adminModule.toggleSection('sec_timetable')" style="display:flex; align-items:center; justify-content:space-between; padding:1rem; cursor:pointer;">
-            <h4 style="margin:0; line-height:1.4;">Timetable</h4>
-            <span id="sec_timetable_chevron" style="transition:transform 0.2s; display:inline-block; font-size:1.1rem; color:var(--muted); transform:${this.sectionState('sec_timetable').rotate};">▾</span>
-          </div>
-          <div id="sec_timetable" style="padding:0 1rem 1rem; display:${this.sectionState('sec_timetable').display};">
-            <p style="font-size:0.8rem; color:var(--muted); margin-bottom:0.5rem;">Pick a subject for each period, per day. Add periods above first — or import everything at once below.</p>
-            <div style="display:flex; gap:0.5rem; flex-wrap:wrap; margin-bottom:0.75rem;">
-              ${DAY_NAMES.map((d, i) => offDays.includes(i) ? '' : `
-                <button onclick="window.adminModule.selectTTDay(${i})" style="background:${i === this.ttDay ? 'var(--accent)' : 'var(--bg)'}; color:white; border:1px solid var(--border); padding:6px 10px; border-radius:6px; font-size:0.8rem;">${d}</button>
-              `).join('')}
-            </div>
-            <div id="ttDayEditor">
-              ${offDays.includes(this.ttDay) ? `<p style="color:var(--muted); font-size:0.85rem;">This day is OFF.</p>` : this.renderTTDayEditor(gc)}
-            </div>
-            <button onclick="window.adminModule.openImportModal()" style="margin-top:0.75rem; background:var(--bg); border:1px solid var(--accent); color:var(--accent); padding:6px 12px; border-radius:6px; font-weight:600; font-size:0.85rem;">⇪ Import Timetable from JSON</button>
-          </div>
-        </div>
-
         <div id="jsonImportModal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.6); z-index:1000; align-items:center; justify-content:center; padding:1rem;">
           <div style="background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:1.25rem; max-width:640px; width:100%; max-height:85vh; overflow-y:auto;">
             <h3 style="margin-top:0;">Import Timetable JSON</h3>
@@ -239,41 +253,44 @@ export class AdminModule {
             </div>
           </div>
         </div>
+      </div>
 
-        <div style="margin-bottom: 1rem; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); overflow:hidden;">
-          <div onclick="window.adminModule.toggleSection('sec_syllabus')" style="display:flex; align-items:center; justify-content:space-between; padding:1rem; cursor:pointer;">
-            <h4 style="margin:0; line-height:1.4;">Syllabus</h4>
-            <span id="sec_syllabus_chevron" style="transition:transform 0.2s; display:inline-block; font-size:1.1rem; color:var(--muted); transform:${this.sectionState('sec_syllabus').rotate};">▾</span>
+      <div id="admPane_holidays" style="${this._paneStyle('holidays')}">
+        <div style="display:flex; gap:8px; margin-bottom:10px;">
+          <button onclick="window.adminModule.openHolidayImportModal()" style="${btnO} flex:1;">⇪ Import JSON</button>
+          <button onclick="window.adminModule.addHoliday()" style="${btnO} flex:1;">+ Add</button>
+        </div>
+        <div style="${card}">
+          <h4 style="${h4}">Holidays <span style="${muted} font-weight:400;">· ${holidays.length}</span></h4>
+          <input type="text" id="holidaySearch" oninput="window.adminModule.filterHolidays(this.value)" placeholder="🔍 Search holiday…" style="${inp} width:100%;">
+          <div id="holidaysList" style="margin-top:4px;">
+            ${holidaysHtml || `<div style="text-align:center; color:var(--muted); padding:26px 0; font-size:0.85rem;">No holidays yet.<br>Add one or import from JSON.</div>`}
           </div>
-          <div id="sec_syllabus" style="padding:0 1rem 1rem; display:${this.sectionState('sec_syllabus').display};">
-            <p style="font-size:0.8rem; color:var(--muted); margin-bottom:0.5rem;">Units per subject.</p>
-            <div id="syllabusEditor">
-              ${syllabus.map((s, si) => `
-                <div style="border:1px solid var(--border); border-radius:8px; padding:0.75rem; margin-bottom:0.75rem; background:var(--bg);">
-                  <div style="display:flex; gap:0.5rem; flex-wrap:wrap; margin-bottom:0.5rem;">
-                    <input type="text" id="sylSubject_${si}" value="${s.subject || ''}" placeholder="Subject" style="flex:1; min-width:0; padding:6px; border-radius:4px; border:1px solid var(--border); background:var(--surface); color:white;">
-                    <button onclick="window.adminModule.deleteSyllabusSubject(${si})" style="background:var(--accent2); color:white; border:none; padding:6px 10px; border-radius:4px;">Del</button>
-                  </div>
-                  <div id="sylUnits_${si}">
-                    ${(s.units || []).map((u, ui) => `
-                      <div style="display:flex; gap:0.5rem; flex-wrap:wrap; margin-bottom:0.4rem;">
-                        <input type="text" id="sylUnitTitle_${si}_${ui}" value="${u.title || ''}" placeholder="Unit title" style="flex:1; min-width:120px; padding:6px; border-radius:4px; border:1px solid var(--border); background:var(--surface); color:white;">
-                        <input type="text" id="sylUnitDesc_${si}_${ui}" value="${u.desc || ''}" placeholder="Description" style="flex:2; min-width:150px; padding:6px; border-radius:4px; border:1px solid var(--border); background:var(--surface); color:white;">
-                        <button onclick="window.adminModule.deleteSyllabusUnit(${si},${ui})" style="background:var(--accent2); color:white; border:none; padding:6px 10px; border-radius:4px;">✕</button>
-                      </div>
-                    `).join('')}
-                  </div>
-                  <button onclick="window.adminModule.addSyllabusUnit(${si})" style="background:var(--surface); border:1px solid var(--border); color:white; padding:4px 8px; border-radius:4px; font-size:0.8rem;">+ Add Unit</button>
-                </div>
-              `).join('')}
+        </div>
+        <div id="holidayImportModal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.6); z-index:1000; align-items:center; justify-content:center; padding:1rem;">
+          <div style="background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:1.25rem; max-width:640px; width:100%; max-height:85vh; overflow-y:auto;">
+            <h3 style="margin-top:0;">Import Holidays JSON</h3>
+            <p style="font-size:0.8rem; color:var(--muted);">Paste a JSON holiday list in the format below. Ranges (e.g. a 3-day festival) are expanded into one entry per date automatically. This <b>adds to</b> the current holiday list (a date already present is overwritten by the import). Use "Copy AI Prompt" to get a prompt for generating this from your college's official holiday circular/PDF/image.</p>
+            <div style="display:flex; gap:0.5rem; margin:0.75rem 0;">
+              <button onclick="window.adminModule.copyHolidayImportPrompt()" style="flex:1; background:var(--bg); border:1px solid var(--border); color:white; padding:8px; border-radius:6px; font-weight:600;">📋 Copy AI Prompt</button>
+              <button onclick="window.adminModule.showHolidayImportExample()" style="flex:1; background:var(--bg); border:1px solid var(--border); color:white; padding:8px; border-radius:6px; font-weight:600;">Load Example</button>
             </div>
-            <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
-              <button onclick="window.adminModule.addSyllabusSubject()" style="background:var(--surface); border:1px solid var(--border); color:white; padding:6px 10px; border-radius:4px;">+ Add Subject to Syllabus</button>
-              <button onclick="window.adminModule.openSyllabusImportModal()" style="background:var(--bg); border:1px solid var(--accent); color:var(--accent); padding:6px 10px; border-radius:4px; font-weight:600;">⇪ Import from JSON</button>
+            <textarea id="holidayImportInput" placeholder='Paste JSON here...' style="width:100%; min-height:220px; background:var(--bg); color:white; border:1px solid var(--border); border-radius:6px; padding:8px; font-family:var(--font-mono,monospace); font-size:0.8rem;"></textarea>
+            <div id="holidayImportError" style="color:var(--accent2); font-size:0.8rem; margin-top:0.5rem;"></div>
+            <div style="display:flex; gap:0.5rem; margin-top:0.75rem;">
+              <button onclick="window.adminModule.closeHolidayImportModal()" style="flex:1; background:var(--bg); border:1px solid var(--border); color:white; padding:8px; border-radius:6px;">Cancel</button>
+              <button onclick="window.adminModule.applyHolidayImportJson()" style="flex:1; background:var(--accent); border:none; color:white; padding:8px; border-radius:6px; font-weight:700;">Apply</button>
             </div>
           </div>
         </div>
+      </div>
 
+      <div id="admPane_syllabus" style="${this._paneStyle('syllabus')}">
+        <div style="display:flex; gap:8px; margin-bottom:10px;">
+          <button onclick="window.adminModule.openSyllabusImportModal()" style="${btnO} flex:1;">⇪ Import JSON</button>
+          <button onclick="window.adminModule.addSyllabusSubject()" style="${btnO} flex:1;">+ Subject</button>
+        </div>
+        <div id="syllabusEditor">${syllabusHtml}</div>
         <div id="syllabusImportModal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.6); z-index:1000; align-items:center; justify-content:center; padding:1rem;">
           <div style="background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:1.25rem; max-width:640px; width:100%; max-height:85vh; overflow-y:auto;">
             <h3 style="margin-top:0;">Import Syllabus JSON</h3>
@@ -290,55 +307,83 @@ export class AdminModule {
             </div>
           </div>
         </div>
-
-        <button onclick="window.adminModule.saveConfig()" style="background:var(--accent); color:white; border:none; padding:8px 16px; border-radius:8px; font-weight:600; width:100%;">Save Global Config</button>
       </div>
 
-      <div style="margin-top: 2rem;">
-        <h3 style="margin-bottom: 1rem;">Manage Students</h3>
-        <div style="margin-bottom: 1rem; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); overflow:hidden;">
-          <div onclick="window.adminModule.toggleSection('sec_addStudent')" style="display:flex; align-items:center; justify-content:space-between; padding:1rem; cursor:pointer;">
-            <h4 style="margin:0; line-height:1.4;">Add Student</h4>
-            <span id="sec_addStudent_chevron" style="transition:transform 0.2s; display:inline-block; font-size:1.1rem; color:var(--muted); transform:${this.sectionState('sec_addStudent').rotate};">▾</span>
+      <div id="admPane_students" style="${this._paneStyle('students')}">
+        <div style="${card}">
+          <h4 style="${h4}">Add Student</h4>
+          <div style="display:flex; gap:8px;">
+            <input type="text" id="newStudentUsername" placeholder="Username" style="${inp} flex:1;">
+            <input type="text" id="newStudentPassword" placeholder="Password" style="${inp} flex:1;">
           </div>
-          <div id="sec_addStudent" style="padding:0 1rem 1rem; display:${this.sectionState('sec_addStudent').display};">
-            <input type="text" id="newStudentUsername" placeholder="Username" style="width: 100%; padding: 8px; margin-bottom: 0.5rem; border-radius: 4px; border: 1px solid var(--border); background: var(--bg); color: white; box-sizing:border-box;">
-            <input type="text" id="newStudentPassword" placeholder="Password" style="width: 100%; padding: 8px; margin-bottom: 0.5rem; border-radius: 4px; border: 1px solid var(--border); background: var(--bg); color: white; box-sizing:border-box;">
-            <button onclick="window.adminModule.addStudent()" style="background:var(--accent); color:white; border:none; padding:6px 12px; border-radius:8px; font-weight:600;">Add Student</button>
-          </div>
+          <button onclick="window.adminModule.addStudent()" style="${btnP} width:100%; margin-top:10px;">Add Student</button>
         </div>
-        <div id="studentsList">
-            ${this.users.map(u => `
-                <div style="display:flex; justify-content:space-between; padding: 0.5rem; border-bottom: 1px solid var(--border);">
-                    <span>${u.username}</span>
-                    <span><button onclick="window.adminModule.editStudent('${u._id}', 'username')" style="background:var(--accent); color:white; border:none; padding:4px 8px; border-radius:4px;">Username</button> <button onclick="window.adminModule.editStudent('${u._id}', 'password')" style="background:var(--accent); color:white; border:none; padding:4px 8px; border-radius:4px;">Password</button> <button onclick="window.adminModule.deleteStudent('${u._id}')" style="background:var(--accent2); color:white; border:none; padding:4px 8px; border-radius:4px;">Delete</button></span>
-                </div>
-            `).join('')}
-        </div>
+        <div id="studentsList">${studentsHtml || `<div style="text-align:center; color:var(--muted); padding:26px 0; font-size:0.85rem;">No students yet.</div>`}</div>
       </div>
 
-      <div style="margin-top: 2rem; margin-bottom: 3rem;">
-        <h3 style="margin-bottom: 1rem;">Students Attendance Overview</h3>
-        <div id="adminAttendanceOverview">
-          ${this.allAttendance.map(ua => {
-            const totalClasses = ua.attendance.reduce((sum, d) => sum + d.records.length, 0);
-            const presentClasses = ua.attendance.reduce((sum, d) => sum + d.records.filter(r => r.status === 'present').length, 0);
-            const pct = totalClasses === 0 ? 0 : Math.round((presentClasses/totalClasses)*100);
-            return `
-              <div style="margin-bottom: 0.5rem; padding: 0.5rem; background: var(--surface); border-radius: 8px;">
-                <div style="display: flex; justify-content: space-between; align-items: center;">
-                  <strong>${ua.user.username}</strong>
-                  <span style="color: ${pct < 75 ? 'var(--accent2)' : 'var(--accent)'}; font-weight: bold;">${pct}%</span>
-                </div>
-                <div style="font-size: 0.8rem; color: var(--muted);">Total Classes: ${totalClasses} | Present: ${presentClasses}</div>
-              </div>
-            `;
-          }).join('')}
-        </div>
-      </div>
+      <div id="admSaveBar" style="position:sticky; bottom:0; z-index:5; padding:12px 0 16px; display:${this.tab === 'students' ? 'none' : 'block'}; background:linear-gradient(transparent, var(--bg) 35%);"></div>
     `;
 
     window.adminModule = this;
+    if (!this._bound) {
+      this._bound = true;
+      ['input', 'change', 'click'].forEach(ev => this.container.addEventListener(ev, () => setTimeout(() => this._updateSaveBar(), 0)));
+    }
+    this._updateSaveBar();
+  }
+
+  _paneStyle(t) {
+    return `display:${this.tab === t ? 'block' : 'none'};`;
+  }
+
+  _tabStyle(t) {
+    const on = this.tab === t;
+    return `flex:1; border:none; border-radius:8px; padding:8px 0; font-size:0.72rem; font-weight:600; cursor:pointer; background:${on ? 'var(--card)' : 'transparent'}; color:${on ? 'white' : 'var(--muted)'};`;
+  }
+
+  showTab(t) {
+    this.tab = t;
+    try { sessionStorage.setItem('adminTab', t); } catch (e) {}
+    ['overview', 'schedule', 'holidays', 'syllabus', 'students'].forEach(k => {
+      const pane = document.getElementById('admPane_' + k);
+      if (pane) pane.style.display = k === t ? 'block' : 'none';
+      const btn = document.getElementById('admTab_' + k);
+      if (btn) btn.style.cssText = this._tabStyle(k);
+    });
+    const bar = document.getElementById('admSaveBar');
+    if (bar) bar.style.display = t === 'students' ? 'none' : 'block';
+  }
+
+  refreshHolidayChip(i) {
+    const v = document.getElementById('holidayDate_' + i).value;
+    const d = new Date(v + 'T00:00:00');
+    const wd = document.getElementById('holidayChipWd_' + i);
+    const dy = document.getElementById('holidayChipDay_' + i);
+    if (wd) wd.textContent = isNaN(d) ? '—' : ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'][d.getDay()];
+    if (dy) dy.textContent = isNaN(d) ? '--' : String(d.getDate()).padStart(2, '0');
+  }
+
+  sylToggle(si, open) {
+    if (open) this._sylOpen.add(si); else this._sylOpen.delete(si);
+  }
+
+  filterHolidays(q) {
+    q = (q || '').trim().toLowerCase();
+    document.querySelectorAll('#holidaysList .hol-row').forEach(r => {
+      const n = document.getElementById('holidayName_' + r.dataset.hi);
+      r.style.display = !q || (n && n.value.toLowerCase().includes(q)) ? 'flex' : 'none';
+    });
+    document.querySelectorAll('#holidaysList .hol-head').forEach(h => { h.style.display = q ? 'none' : 'block'; });
+  }
+
+  _updateSaveBar() {
+    const bar = document.getElementById('admSaveBar');
+    if (!bar || this._base === undefined) return;
+    this._syncUI();
+    const dirty = JSON.stringify(window.globalConfig) !== this._base;
+    bar.innerHTML = dirty
+      ? `<div onclick="window.adminModule.saveConfig()" style="background:var(--accent); color:white; border-radius:14px; padding:12px 14px; display:flex; justify-content:space-between; align-items:center; font-weight:700; cursor:pointer;"><span>● Unsaved changes</span><span style="background:white; color:var(--accent); border-radius:9px; padding:5px 14px;">Save</span></div>`
+      : `<div style="background:var(--surface); color:var(--muted); border-radius:14px; padding:12px 14px; display:flex; justify-content:space-between; font-weight:600;"><span>All changes saved</span><span>✓</span></div>`;
   }
 
   renderTTDayEditor(gc) {
@@ -352,19 +397,20 @@ export class AdminModule {
       return `<p style="color:var(--muted); font-size:0.85rem;">No periods yet — add periods above first.</p>`;
     }
 
+    const inpS = 'background:var(--card); color:white; border:none; border-radius:10px; padding:9px 10px; font-size:0.8rem; box-sizing:border-box; min-width:0;';
     return periods.map((p, i) => {
       const current = dayEntries[i] || { sub: '', teacher: '' };
       const label = p.label || (i + 1);
-      const timeStr = (p.start && p.end) ? `${p.start}–${p.end}` : '';
+      const timeStr = p.start || '';
       return `
-        <div style="display:flex; gap:0.5rem; align-items:center; margin-bottom:0.5rem;">
-          <span style="width:70px; font-size:0.75rem; color:var(--muted);">P${label}<br>${timeStr}</span>
-          <select id="ttSub_${i}" onchange="window.adminModule.setTTCell(${i}, 'sub', this.value)" style="flex:1; padding:6px; border-radius:4px; border:1px solid var(--border); background:var(--bg); color:white;">
+        <div style="display:flex; gap:6px; align-items:center; padding:7px 0; border-bottom:1px solid var(--border);">
+          <span style="width:44px; flex:none; font-size:0.75rem; color:var(--muted);"><b style="color:white; font-size:0.9rem;">${label}</b><br>${timeStr}</span>
+          <select id="ttSub_${i}" onchange="window.adminModule.setTTCell(${i}, 'sub', this.value)" style="${inpS} flex:1;">
             <option value="">-- OFF / Free --</option>
             <option value="LUNCH" ${current.sub === 'LUNCH' ? 'selected' : ''}>LUNCH</option>
             ${subjects.map(s => `<option value="${s}" ${current.sub === s ? 'selected' : ''}>${s}</option>`).join('')}
           </select>
-          <input type="text" id="ttTeacher_${i}" value="${current.teacher || ''}" placeholder="Teacher (optional)" oninput="window.adminModule.setTTCell(${i}, 'teacher', this.value)" style="flex:1; padding:6px; border-radius:4px; border:1px solid var(--border); background:var(--bg); color:white;">
+          <input type="text" id="ttTeacher_${i}" value="${(current.teacher || '').replace(/"/g, '&quot;')}" placeholder="Teacher" oninput="window.adminModule.setTTCell(${i}, 'teacher', this.value)" style="${inpS} flex:1;">
         </div>
       `;
     }).join('');
@@ -1142,27 +1188,29 @@ Now here is my syllabus: [paste or describe your syllabus / attach the PDF or im
 
         if (activeSemester && activeSemester.status === 'active') {
           area.innerHTML = `
-            <div style="display:flex; justify-content:space-between; align-items:center; background:var(--bg); padding:1rem; border-radius:8px; border:1px solid var(--border);">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
               <div>
-                <div style="font-weight:600; font-size:1.1rem;">${activeSemester.sectionName}</div>
-                <div style="font-size:0.8rem; color:var(--muted); margin-top:4px;">Started: ${activeSemester.startDate}</div>
+                <h4 style="margin:0; font-size:0.9rem;">Semester</h4>
+                <span style="font-size:0.75rem; color:var(--muted);">${activeSemester.sectionName} · since ${activeSemester.startDate}</span>
               </div>
-              <button onclick="window.adminModule.endSemester()" style="background:var(--accent2); color:white; border:none; padding:8px 16px; border-radius:8px; font-weight:600;">End Semester</button>
+              <span style="font-size:0.7rem; padding:3px 10px; border-radius:20px; font-weight:600; color:var(--green); background:rgba(48,209,88,0.15);">Active</span>
             </div>
+            <button onclick="window.adminModule.endSemester()" style="width:100%; margin-top:12px; background:rgba(255,69,58,0.15); color:var(--red); border:none; border-radius:10px; padding:10px; font-weight:700; font-size:0.85rem; cursor:pointer;">End Semester</button>
+            <div style="font-size:0.7rem; color:var(--muted); text-align:center; margin-top:8px;">Students will see the “Semester Ended” screen</div>
           `;
         } else {
           // No active semester -> Show Start Form
           const today = new Date().toISOString().split('T')[0];
           area.innerHTML = `
-            <div style="background:var(--bg); padding:1rem; border-radius:8px; border:1px solid var(--border);">
-              <div style="font-size:0.9rem; color:var(--muted); margin-bottom:0.5rem;">No active semester. Start a new one to enable attendance tracking.</div>
-              <div style="display:flex; gap:0.5rem; align-items:center;">
-                <input type="date" id="newSemesterStart" value="${today}" style="flex:1; padding:8px; border-radius:4px; border:1px solid var(--border); background:var(--surface); color:white; color-scheme: dark;">
-                <button onclick="window.adminModule.startSemester()" style="background:var(--accent); color:white; border:none; padding:8px 16px; border-radius:8px; font-weight:600;">Start Semester</button>
-              </div>
+            <h4 style="margin:0 0 4px; font-size:0.9rem;">Semester</h4>
+            <div style="font-size:0.75rem; color:var(--muted); margin-bottom:10px;">No active semester. Start a new one to enable attendance tracking.</div>
+            <div style="display:flex; gap:8px; align-items:center;">
+              <input type="date" id="newSemesterStart" value="${today}" style="flex:1; min-width:0; padding:10px 12px; border-radius:10px; border:none; background:var(--card); color:white; color-scheme: dark;">
+              <button onclick="window.adminModule.startSemester()" style="background:var(--accent); color:white; border:none; padding:10px 16px; border-radius:10px; font-weight:700; font-size:0.85rem; cursor:pointer;">Start</button>
             </div>
           `;
         }
+        this._semHtml = area.innerHTML; // so a later re-render doesn't reset this card to "Loading..."
       } else {
         area.innerHTML = `<div style="color:var(--accent2);">Error loading semester status</div>`;
       }
