@@ -148,7 +148,7 @@ export class AdminModule {
         <div id="holidayImportModal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.6); z-index:1000; align-items:center; justify-content:center; padding:1rem;">
           <div style="background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:1.25rem; max-width:640px; width:100%; max-height:85vh; overflow-y:auto;">
             <h3 style="margin-top:0;">Import Holidays JSON</h3>
-            <p style="font-size:0.8rem; color:var(--muted);">Paste a JSON holiday list in the format below. Ranges (e.g. a 3-day festival) are expanded into one entry per date automatically. This <b>replaces</b> the current holiday list. Use "Copy AI Prompt" to get a prompt for generating this from your college's official holiday circular/PDF/image.</p>
+            <p style="font-size:0.8rem; color:var(--muted);">Paste a JSON holiday list in the format below. Ranges (e.g. a 3-day festival) are expanded into one entry per date automatically. This <b>adds to</b> the current holiday list (a date already present is overwritten by the import). Use "Copy AI Prompt" to get a prompt for generating this from your college's official holiday circular/PDF/image.</p>
             <div style="display:flex; gap:0.5rem; margin:0.75rem 0;">
               <button onclick="window.adminModule.copyHolidayImportPrompt()" style="flex:1; background:var(--bg); border:1px solid var(--border); color:white; padding:8px; border-radius:6px; font-weight:600;">📋 Copy AI Prompt</button>
               <button onclick="window.adminModule.showHolidayImportExample()" style="flex:1; background:var(--bg); border:1px solid var(--border); color:white; padding:8px; border-radius:6px; font-weight:600;">Load Example</button>
@@ -717,7 +717,7 @@ Now here is my holiday list: [paste or describe your holiday list / attach the i
     expanded.sort((a, b) => a.date.localeCompare(b.date));
 
     const gc = window.globalConfig || {};
-    gc.holidays = expanded;
+    gc.holidays = [...(gc.holidays || []).filter(h => !expanded.some(e => e.date === h.date)), ...expanded].sort((x, y) => x.date.localeCompare(y.date));
     window.globalConfig = gc;
 
     this.closeHolidayImportModal();
