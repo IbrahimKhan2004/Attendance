@@ -46,8 +46,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   };
 
   window.exportMyData = async () => {
-    const [att, sem] = await Promise.all([fetchWithAuth('/attendance'), fetchWithAuth('/semester/active')]);
-    const data = { user: { username: user.username, role: user.role }, semester: await sem.json(), attendance: await att.json() };
+    const [att, sem, cfg] = await Promise.all([fetchWithAuth('/attendance'), fetchWithAuth('/semester/active'), fetchWithAuth('/config')]);
+    const data = { user: { username: user.username, role: user.role }, semester: await sem.json(), holidays: (await cfg.json()).holidays, attendance: await att.json() };
     const link = document.createElement('a');
     link.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
     link.download = `attendance-${user.username}.json`;
